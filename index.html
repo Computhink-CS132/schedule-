@@ -9,11 +9,137 @@
 </head>
 <body>
   <main>
-    <h1>My App</h1>
-    <p class="tagline">Built at the Computhink AI Coding Camp.</p>
+    <div class="dashboard-layout">
+      <aside class="task-summary" aria-labelledby="task-summary-title">
+        <h2 id="task-summary-title">Tasks to complete</h2>
+        <ul class="task-summary-list" id="task-summary-list"></ul>
+        <p id="task-summary-empty">All tasks completed</p>
+      </aside>
+      <div class="app-content">
+        <h1>My App</h1>
+        <p class="tagline">Built at the Computhink AI Coding Camp.</p>
 
-    <!-- Your app goes here. Build it one Must at a time with Copilot. -->
+        <nav class="main-menu" aria-label="Main menu">
+      <div class="menu-group">
+        <button type="button" class="menu-button" id="todo-button" aria-expanded="false" aria-controls="todo-section">
+          To-do list <span class="up-arrow" aria-hidden="true">↑</span>
+        </button>
+        <section class="menu-section" id="todo-section" aria-label="To-do list section" hidden>
+          <ol class="todo-list" id="todo-list" aria-label="Tasks"></ol>
+          <div class="todo-actions">
+            <button type="button" class="todo-action-button" id="remove-tasks-button">Remove tasks</button>
+            <button type="button" class="todo-action-button todo-confirm-button" id="confirm-remove-button" hidden disabled>
+              Confirm removal
+            </button>
+          </div>
+          <button type="button" class="add-todo-button" id="add-todo-button">Add one more</button>
+          <p class="todo-save-status" id="todo-save-status" role="status" aria-live="polite"></p>
+        </section>
+      </div>
+      <div class="menu-group">
+        <button type="button" class="menu-button" id="calendar-button" aria-expanded="false" aria-controls="calendar-section">
+          Calendar <span class="up-arrow" aria-hidden="true">↑</span>
+        </button>
+        <section class="menu-section" id="calendar-section" aria-label="Calendar section" hidden>
+          <div class="calendar-layout" id="calendar-layout">
+            <div class="calendar-grid-panel">
+              <div class="calendar-header">
+                <button type="button" class="calendar-nav-button" id="calendar-previous" aria-label="Previous month">‹</button>
+                <h2 id="calendar-month-year"></h2>
+                <button type="button" class="calendar-nav-button" id="calendar-next" aria-label="Next month">›</button>
+              </div>
+              <div class="calendar-weekdays" aria-hidden="true">
+                <span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span>
+                <span>Thu</span><span>Fri</span><span>Sat</span>
+              </div>
+              <div class="calendar-grid" id="calendar-grid" aria-label="Calendar days"></div>
+            </div>
+            <aside class="calendar-day-panel" id="calendar-day-panel" aria-label="Selected day tasks" hidden>
+              <h2 id="calendar-selected-date"></h2>
+              <form class="calendar-task-form" id="calendar-task-form">
+                <label class="calendar-field">
+                  Time
+                  <input type="time" id="calendar-task-time">
+                </label>
+                <label class="calendar-field">
+                  Task
+                  <input type="text" id="calendar-task-input" maxlength="200" placeholder="Type a task..." required>
+                </label>
+              </form>
+              <ul class="calendar-task-list" id="calendar-task-list" aria-label="Tasks for this day"></ul>
+              <p class="calendar-save-status" id="calendar-save-status" role="status" aria-live="polite"></p>
+            </aside>
+          </div>
+        </section>
+      </div>
+      <div class="menu-group">
+        <button type="button" class="menu-button" id="reminders-button" aria-expanded="false" aria-controls="reminders-section">
+          Reminders <span class="up-arrow" aria-hidden="true">↑</span>
+        </button>
+        <section class="menu-section" id="reminders-section" aria-label="Reminders section" hidden>
+          <div class="reminder-panel">
+            <p class="digital-clock" id="reminder-clock" role="timer" aria-label="Current time" aria-live="off"></p>
+            <label class="reminder-field">
+              Reminder time
+              <input type="time" id="reminder-time">
+            </label>
+            <button type="button" class="reminder-toggle" id="reminder-toggle">
+              Enable reminder
+            </button>
+            <p class="reminder-status" id="reminder-status" role="status" aria-live="polite"></p>
+          </div>
+        </section>
+      </div>
+      <div class="menu-group">
+        <button type="button" class="menu-button" id="timetable-button" aria-expanded="false" aria-controls="timetable-section">
+          Timetable <span class="up-arrow" aria-hidden="true">↑</span>
+        </button>
+        <section class="menu-section" id="timetable-section" aria-label="Timetable section" hidden>
+          <div class="timetable-wrap">
+            <div class="timetable-scroll">
+              <table class="timetable" aria-label="Weekly timetable">
+                <thead>
+                  <tr>
+                    <th scope="col">Time</th>
+                    <th scope="col">Mon</th>
+                    <th scope="col">Tue</th>
+                    <th scope="col">Wed</th>
+                    <th scope="col">Thu</th>
+                    <th scope="col">Fri</th>
+                    <th scope="col">Sat</th>
+                    <th scope="col">Sun</th>
+                  </tr>
+                </thead>
+                <tbody id="timetable-body"></tbody>
+              </table>
+            </div>
+            <div class="timetable-actions">
+              <button type="button" class="timetable-action-button" id="timetable-add-row">
+                Add time row
+              </button>
+              <button type="button" class="timetable-action-button" id="timetable-remove-rows">
+                Remove time rows
+              </button>
+              <button type="button" class="timetable-action-button" id="timetable-confirm-remove" hidden disabled>
+                Confirm removal
+              </button>
+            </div>
+            <p class="timetable-status" id="timetable-status" role="status" aria-live="polite"></p>
+          </div>
+        </section>
+      </div>
+        </nav>
+      </div>
+    </div>
   </main>
+
+  <div class="reminder-popup" id="reminder-popup" role="alertdialog" aria-modal="true" aria-labelledby="reminder-popup-title" hidden>
+    <div class="reminder-popup-card">
+      <h2 id="reminder-popup-title">Reminder</h2>
+      <p>It is time for your reminder.</p>
+      <button type="button" class="reminder-toggle" id="reminder-dismiss">Dismiss</button>
+    </div>
+  </div>
 
   <script src="script.js"></script>
 </body>

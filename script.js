@@ -15,6 +15,790 @@ menuButtons.forEach((button) => {
   });
 });
 
+const notesButton = document.querySelector("#notes-button");
+const notesDrawingMode = document.querySelector("#notes-drawing-mode");
+const notesAlignedMode = document.querySelector("#notes-aligned-mode");
+const notesDrawModeButton = document.querySelector("#notes-draw-mode-button");
+const notesAlignedModeButton = document.querySelector("#notes-aligned-mode-button");
+const notesUndoButton = document.querySelector("#notes-undo-button");
+const notesRedoButton = document.querySelector("#notes-redo-button");
+const notesBoard = document.querySelector("#notes-drawing-board");
+const notesCanvas = document.querySelector("#notes-canvas");
+const notesContext = notesCanvas.getContext("2d");
+const notesTextLayer = document.querySelector("#notes-text-layer");
+const notesBrush = document.querySelector("#notes-brush");
+const notesColour = document.querySelector("#notes-colour");
+const notesBrushSize = document.querySelector("#notes-brush-size");
+const notesAddTextButton = document.querySelector("#notes-add-text-button");
+const notesClearButton = document.querySelector("#notes-clear-button");
+const notesConfirmClearButton = document.querySelector("#notes-confirm-clear-button");
+const notesAlignedEditor = document.querySelector("#notes-aligned-editor");
+const notesHighlightButton = document.querySelector("#notes-highlight-button");
+const notesSaveStatus = document.querySelector("#notes-save-status");
+const notesStorageKey = "schedule-notes";
+const emptyNotes = {
+  strokes: [],
+  textBoxes: [],
+  alignedText: "",
+  alignedHighlights: [],
+  boardHeight: 360
+};
+
+function loadNotes() {
+  try {
+    const savedNotes = localStorage.getItem(notesStorageKey);
+
+    if (savedNotes === null) {
+      return { ...emptyNotes };
+    }
+
+    const notes = JSON.parse(savedNotes);
+    const alignedHighlights = notes?.alignedHighlights ?? [];
+    if (
+      notes === null ||
+      typeof notes !== "object" ||
+      !Array.isArray(notes.strokes) ||
+      !Array.isArray(notes.textBoxes) ||
+      typeof notes.alignedText !== "string" ||
+      !Array.isArray(alignedHighlights) ||
+      !alignedHighlights.every((highlight) =>
+        highlight !== null &&
+        Number.isInteger(highlight.start) &&
+        Number.isInteger(highlight.end) &&
+        highlight.start >= 0 &&
+        highlight.end > highlight.start &&
+        highlight.end <= notes.alignedText.length
+      ) ||
+      (notes.boardHeight !== undefined &&
+        (!Number.isFinite(notes.boardHeight) || notes.boardHeight < 360))
+    ) {
+      throw new Error("Saved notes have an invalid format.");
+    }
+
+    const strokes = notes.strokes.map((stroke) => {
+      if (
+        stroke === null ||
+        !["pen", "highlighter", "eraser"].includes(stroke.tool) ||
+        typeof stroke.colour !== "string" ||
+        !/^#[0-9a-f]{6}$/i.test(stroke.colour) ||
+        !Number.isFinite(stroke.size) ||
+        stroke.size < 2 ||
+        stroke.size > 32 ||
+        !Array.isArray(stroke.points) ||
+        stroke.points.length === 0
+      ) {
+        throw new Error("Saved notes have an invalid drawing.");
+      }
+
+      const points = stroke.points.map((point) => {
+        if (
+          point === null ||
+          !Number.isFinite(point.x) ||
+          !Number.isFinite(point.y) ||
+          point.x < 0 ||
+          point.x > 1 ||
+          point.y < 0 ||
+          point.y > 1
+        ) {
+          throw new Error("Saved notes have an invalid drawing point.");
+        }
+
+        return { x: point.x, y: point.y };
+      });
+
+      return {
+        tool: stroke.tool,
+        colour: stroke.colour,
+        size: stroke.size,
+        points
+      };
+    });
+
+    if (!notes.textBoxes.every((text) => typeof text === "string")) {
+      throw new Error("Saved notes have an invalid text box.");
+    }
+
+    return {
+      strokes,
+      textBoxes: notes.textBoxes,
+      alignedText: notes.alignedText,
+      alignedHighlights: mergeAlignedHighlights(alignedHighlights),
+      boardHeight: notes.boardHeight || 360
+    };
+  } catch (error) {
+    console.error("Could not load saved notes.", error);
+    notesSaveStatus.textContent = "Could not load saved notes. Starting with a blank note.";
+    return { ...emptyNotes };
+  }
+}
+
+let notesData = loadNotes();
+let activeNotesStroke = null;
+let activeNotesPointerId = null;
+let isConfirmingNotesClear = false;
+let isTextHighlightMode = false;
+let activeNotesHighlightPointerId = null;
+let activeNotesHighlightBaseline = null;
+let activeNotesHighlightChanged = false;
+let previousNotesHighlightOffset = null;
+const notesUndoStack = [];
+const notesRedoStack = [];
+const notesHistoryLimit = 20;
+let pendingNotesTextSnapshot = null;
+let pendingNotesTextChanged = false;
+
+function saveNotes() {
+  try {
+    localStorage.setItem(notesStorageKey, JSON.stringify(notesData));
+    notesSaveStatus.textContent = "Notes saved on this device.";
+    return true;
+  } catch (error) {
+    console.error("Could not save notes.", error);
+    notesSaveStatus.textContent = "Could not save notes on this device.";
+    return false;
+  }
+}
+
+function mergeAlignedHighlights(highlights) {
+  const sortedHighlights = highlights
+    .filter((highlight) =>
+      Number.isInteger(highlight.start) &&
+      Number.isInteger(highlight.end) &&
+      highlight.start >= 0 &&
+      highlight.end > highlight.start
+    )
+    .sort((first, second) => first.start - second.start);
+  const mergedHighlights = [];
+
+  sortedHighlights.forEach((highlight) => {
+    const previousHighlight = mergedHighlights[mergedHighlights.length - 1];
+    if (previousHighlight && highlight.start <= previousHighlight.end) {
+      previousHighlight.end = Math.max(previousHighlight.end, highlight.end);
+    } else {
+      mergedHighlights.push({ start: highlight.start, end: highlight.end });
+    }
+  });
+
+  return mergedHighlights;
+}
+
+function readAlignedEditorContent() {
+  let text = "";
+  const highlights = [];
+
+  function visitNode(node, isHighlighted) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const nodeText = node.nodeValue || "";
+      const start = text.length;
+      text += nodeText;
+      if (isHighlighted && nodeText.length > 0) {
+        highlights.push({ start, end: text.length });
+      }
+      return;
+    }
+
+    if (node.nodeType !== Node.ELEMENT_NODE) {
+      return;
+    }
+
+    if (node.tagName === "BR") {
+      return;
+    }
+
+    const childIsHighlighted = isHighlighted || node.tagName === "MARK";
+    node.childNodes.forEach((child) => visitNode(child, childIsHighlighted));
+  }
+
+  notesAlignedEditor.childNodes.forEach((child) => visitNode(child, false));
+  return { text, highlights: mergeAlignedHighlights(highlights) };
+}
+
+function renderAlignedEditor() {
+  const fragment = document.createDocumentFragment();
+  const highlights = mergeAlignedHighlights(notesData.alignedHighlights);
+  let textPosition = 0;
+
+  highlights.forEach((highlight) => {
+    const start = Math.min(highlight.start, notesData.alignedText.length);
+    const end = Math.min(highlight.end, notesData.alignedText.length);
+    if (start >= end) {
+      return;
+    }
+    if (start > textPosition) {
+      fragment.append(document.createTextNode(notesData.alignedText.slice(textPosition, start)));
+    }
+    const mark = document.createElement("mark");
+    mark.textContent = notesData.alignedText.slice(start, end);
+    fragment.append(mark);
+    textPosition = end;
+  });
+
+  if (textPosition < notesData.alignedText.length) {
+    fragment.append(document.createTextNode(notesData.alignedText.slice(textPosition)));
+  }
+
+  notesAlignedEditor.replaceChildren(fragment);
+}
+
+function getAlignedTextOffset(container, node, offset) {
+  const range = document.createRange();
+  range.selectNodeContents(container);
+  range.setEnd(node, offset);
+  return range.toString().length;
+}
+
+function getAlignedTextOffsetAtPoint(clientX, clientY) {
+  let node;
+  let offset;
+
+  if (typeof document.caretPositionFromPoint === "function") {
+    const caret = document.caretPositionFromPoint(clientX, clientY);
+    if (caret === null) {
+      return null;
+    }
+    node = caret.offsetNode;
+    offset = caret.offset;
+  } else if (typeof document.caretRangeFromPoint === "function") {
+    const caret = document.caretRangeFromPoint(clientX, clientY);
+    if (caret === null) {
+      return null;
+    }
+    node = caret.startContainer;
+    offset = caret.startOffset;
+  } else {
+    return null;
+  }
+
+  if (!notesAlignedEditor.contains(node)) {
+    return null;
+  }
+
+  return getAlignedTextOffset(notesAlignedEditor, node, offset);
+}
+
+function addAlignedHighlightBetweenOffsets(firstOffset, secondOffset) {
+  const textLength = notesData.alignedText.length;
+  if (textLength === 0) {
+    return false;
+  }
+
+  const start = Math.max(0, Math.min(firstOffset, secondOffset, textLength - 1));
+  const end = Math.min(textLength, Math.max(firstOffset, secondOffset) + 1);
+  const updatedHighlights = mergeAlignedHighlights([
+    ...notesData.alignedHighlights,
+    { start, end }
+  ]);
+  const isChanged =
+    updatedHighlights.length !== notesData.alignedHighlights.length ||
+    updatedHighlights.some((highlight, index) =>
+      highlight.start !== notesData.alignedHighlights[index]?.start ||
+      highlight.end !== notesData.alignedHighlights[index]?.end
+    );
+
+  if (!isChanged) {
+    return false;
+  }
+
+  if (!activeNotesHighlightChanged && activeNotesHighlightBaseline !== null) {
+    addNotesUndoSnapshot(activeNotesHighlightBaseline);
+    activeNotesHighlightBaseline = null;
+    activeNotesHighlightChanged = true;
+  }
+
+  notesData.alignedHighlights = updatedHighlights;
+  renderAlignedEditor();
+  return true;
+}
+
+function setTextHighlightMode(isEnabled) {
+  isTextHighlightMode = isEnabled;
+  notesHighlightButton.textContent = isEnabled ? "Stop highlighting" : "Start highlighting";
+  notesHighlightButton.setAttribute("aria-pressed", String(isEnabled));
+  notesHighlightButton.classList.toggle("is-active", isEnabled);
+  notesAlignedEditor.classList.toggle("is-highlighting", isEnabled);
+  notesSaveStatus.textContent = isEnabled
+    ? "Drag over the text to highlight it."
+    : "Highlighting turned off.";
+}
+
+function cloneNotesData() {
+  return JSON.parse(JSON.stringify(notesData));
+}
+
+function updateNotesHistoryButtons() {
+  notesUndoButton.disabled = notesUndoStack.length === 0 && !pendingNotesTextChanged;
+  notesRedoButton.disabled = notesRedoStack.length === 0;
+}
+
+function addNotesUndoSnapshot(snapshot) {
+  notesUndoStack.push(snapshot);
+  if (notesUndoStack.length > notesHistoryLimit) {
+    notesUndoStack.shift();
+  }
+  notesRedoStack.length = 0;
+  updateNotesHistoryButtons();
+}
+
+function beginNotesTextEdit() {
+  if (pendingNotesTextSnapshot === null) {
+    pendingNotesTextSnapshot = cloneNotesData();
+  }
+}
+
+function markNotesTextChanged() {
+  beginNotesTextEdit();
+  pendingNotesTextChanged = true;
+  notesRedoStack.length = 0;
+  updateNotesHistoryButtons();
+}
+
+function finishNotesTextEdit() {
+  if (pendingNotesTextSnapshot !== null && pendingNotesTextChanged) {
+    addNotesUndoSnapshot(pendingNotesTextSnapshot);
+  }
+  pendingNotesTextSnapshot = null;
+  pendingNotesTextChanged = false;
+  updateNotesHistoryButtons();
+}
+
+function recordNotesUndoStep() {
+  finishNotesTextEdit();
+  addNotesUndoSnapshot(cloneNotesData());
+}
+
+function restoreNotesHistory(sourceStack, destinationStack, statusMessage) {
+  finishNotesTextEdit();
+  if (sourceStack.length === 0) {
+    return;
+  }
+
+  destinationStack.push(cloneNotesData());
+  notesData = sourceStack.pop();
+  renderAlignedEditor();
+  notesBoard.style.height = `${notesData.boardHeight}px`;
+  renderNotesTextBoxes();
+  updateNotesHistoryButtons();
+
+  if (saveNotes()) {
+    notesSaveStatus.textContent = statusMessage;
+  }
+}
+
+function updateNotesBoardLayout() {
+  const boardWidth = notesBoard.clientWidth;
+  if (boardWidth === 0) {
+    return;
+  }
+
+  const boxWidth = 220;
+  const gap = 12;
+  const padding = 12;
+  const columns = Math.max(1, Math.floor((boardWidth - padding * 2 + gap) / (boxWidth + gap)));
+  const rows = Math.ceil(notesData.textBoxes.length / columns);
+  const boxHeight = 120;
+  const rowHeight = 132;
+  const desiredBoardHeight = Math.max(
+    360,
+    padding * 2 + boxHeight + Math.max(0, rows - 1) * rowHeight
+  );
+  const boardHeight = Math.max(notesData.boardHeight, desiredBoardHeight);
+
+  if (boardHeight > notesData.boardHeight) {
+    const heightScale = notesData.boardHeight / boardHeight;
+    notesData.strokes.forEach((stroke) => {
+      stroke.points.forEach((point) => {
+        point.y *= heightScale;
+      });
+    });
+    notesData.boardHeight = boardHeight;
+    saveNotes();
+  }
+
+  notesBoard.style.height = `${boardHeight}px`;
+
+  [...notesTextLayer.children].forEach((textBox, index) => {
+    const column = index % columns;
+    const row = Math.floor(index / columns);
+    textBox.style.left = `${padding + column * (boxWidth + gap)}px`;
+    textBox.style.top = `${padding + row * rowHeight}px`;
+  });
+}
+
+function drawSavedNotesStroke(stroke, boardWidth, boardHeight) {
+  const firstPoint = stroke.points[0];
+  notesContext.save();
+  notesContext.globalCompositeOperation = stroke.tool === "eraser" ? "destination-out" : "source-over";
+  notesContext.globalAlpha = stroke.tool === "highlighter" ? 0.3 : 1;
+  notesContext.strokeStyle = stroke.colour;
+  notesContext.fillStyle = stroke.colour;
+  notesContext.lineWidth = stroke.size;
+  notesContext.lineCap = "round";
+  notesContext.lineJoin = "round";
+  notesContext.beginPath();
+
+  if (stroke.points.length === 1) {
+    notesContext.arc(
+      firstPoint.x * boardWidth,
+      firstPoint.y * boardHeight,
+      stroke.size / 2,
+      0,
+      Math.PI * 2
+    );
+    notesContext.fill();
+  } else {
+    notesContext.moveTo(firstPoint.x * boardWidth, firstPoint.y * boardHeight);
+    stroke.points.slice(1).forEach((point) => {
+      notesContext.lineTo(point.x * boardWidth, point.y * boardHeight);
+    });
+    notesContext.stroke();
+  }
+
+  notesContext.restore();
+}
+
+function resizeNotesCanvas() {
+  updateNotesBoardLayout();
+  const boardWidth = notesBoard.clientWidth;
+  const boardHeight = notesBoard.clientHeight;
+  if (boardWidth === 0 || boardHeight === 0) {
+    return;
+  }
+
+  const pixelRatio = window.devicePixelRatio || 1;
+  notesCanvas.width = Math.round(boardWidth * pixelRatio);
+  notesCanvas.height = Math.round(boardHeight * pixelRatio);
+  notesContext.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+  notesContext.clearRect(0, 0, boardWidth, boardHeight);
+  notesData.strokes.forEach((stroke) => drawSavedNotesStroke(stroke, boardWidth, boardHeight));
+}
+
+function renderNotesTextBoxes() {
+  notesTextLayer.replaceChildren();
+
+  notesData.textBoxes.forEach((text, index) => {
+    const textBox = document.createElement("textarea");
+    textBox.className = "notes-text-box";
+    textBox.maxLength = 1000;
+    textBox.value = text;
+    textBox.setAttribute("aria-label", `Note text box ${index + 1}`);
+    textBox.addEventListener("input", () => {
+      markNotesTextChanged();
+      notesData.textBoxes[index] = textBox.value;
+      saveNotes();
+    });
+    textBox.addEventListener("focus", beginNotesTextEdit);
+    textBox.addEventListener("blur", finishNotesTextEdit);
+    notesTextLayer.append(textBox);
+  });
+
+  resizeNotesCanvas();
+}
+
+function setNotesMode(mode) {
+  const isDrawingMode = mode === "drawing";
+  if (isDrawingMode && isTextHighlightMode) {
+    setTextHighlightMode(false);
+  }
+  notesDrawingMode.hidden = !isDrawingMode;
+  notesAlignedMode.hidden = isDrawingMode;
+  notesDrawModeButton.setAttribute("aria-pressed", String(isDrawingMode));
+  notesAlignedModeButton.setAttribute("aria-pressed", String(!isDrawingMode));
+  notesDrawModeButton.classList.toggle("is-active", isDrawingMode);
+  notesAlignedModeButton.classList.toggle("is-active", !isDrawingMode);
+
+  if (isDrawingMode) {
+    requestAnimationFrame(resizeNotesCanvas);
+  } else {
+    notesAlignedEditor.focus();
+  }
+}
+
+renderNotesTextBoxes();
+updateNotesHistoryButtons();
+notesButton.addEventListener("click", () => requestAnimationFrame(resizeNotesCanvas));
+notesDrawModeButton.addEventListener("click", () => setNotesMode("drawing"));
+notesAlignedModeButton.addEventListener("click", () => setNotesMode("aligned"));
+notesAlignedEditor.addEventListener("input", () => {
+  markNotesTextChanged();
+  const editorContent = readAlignedEditorContent();
+  const hasTooMuchText = editorContent.text.length > 10000;
+  notesData.alignedText = editorContent.text.slice(0, 10000);
+  notesData.alignedHighlights = mergeAlignedHighlights(
+    editorContent.highlights
+      .map((highlight) => ({
+        start: highlight.start,
+        end: Math.min(highlight.end, notesData.alignedText.length)
+      }))
+      .filter((highlight) => highlight.start < highlight.end)
+  );
+  if (hasTooMuchText) {
+    renderAlignedEditor();
+  }
+  if (saveNotes() && hasTooMuchText) {
+    notesSaveStatus.textContent = "Notes text is limited to 10,000 characters.";
+  }
+});
+notesAlignedEditor.addEventListener("focus", beginNotesTextEdit);
+notesAlignedEditor.addEventListener("blur", finishNotesTextEdit);
+
+notesUndoButton.addEventListener("click", () => {
+  restoreNotesHistory(notesUndoStack, notesRedoStack, "Undid the last Notes change.");
+});
+notesRedoButton.addEventListener("click", () => {
+  restoreNotesHistory(notesRedoStack, notesUndoStack, "Redid the last Notes change.");
+});
+
+function insertAlignedPlainText(text) {
+  const selection = window.getSelection();
+  if (
+    selection === null ||
+    selection.rangeCount === 0 ||
+    !notesAlignedEditor.contains(selection.anchorNode)
+  ) {
+    return;
+  }
+
+  const range = selection.getRangeAt(0);
+  range.deleteContents();
+  const textNode = document.createTextNode(text);
+  range.insertNode(textNode);
+  range.setStart(textNode, textNode.length);
+  range.collapse(true);
+  selection.removeAllRanges();
+  selection.addRange(range);
+  notesAlignedEditor.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+notesAlignedEditor.addEventListener("paste", (event) => {
+  if (isTextHighlightMode) {
+    event.preventDefault();
+    return;
+  }
+
+  const pastedText = event.clipboardData?.getData("text/plain");
+  if (typeof pastedText !== "string") {
+    return;
+  }
+
+  event.preventDefault();
+  insertAlignedPlainText(pastedText);
+});
+notesAlignedEditor.addEventListener("drop", (event) => {
+  event.preventDefault();
+});
+
+notesHighlightButton.addEventListener("click", () => {
+  setTextHighlightMode(!isTextHighlightMode);
+});
+
+notesAlignedEditor.addEventListener("beforeinput", (event) => {
+  if (isTextHighlightMode) {
+    event.preventDefault();
+  }
+});
+
+notesAlignedEditor.addEventListener("keydown", (event) => {
+  if (isTextHighlightMode) {
+    event.preventDefault();
+    return;
+  }
+
+  if (event.key === "Enter") {
+    event.preventDefault();
+    insertAlignedPlainText("\n");
+  }
+});
+
+notesAlignedEditor.addEventListener("pointerdown", (event) => {
+  if (
+    !isTextHighlightMode ||
+    (event.pointerType === "mouse" && event.button !== 0)
+  ) {
+    return;
+  }
+
+  event.preventDefault();
+  const offset = getAlignedTextOffsetAtPoint(event.clientX, event.clientY);
+  if (offset === null) {
+    notesSaveStatus.textContent = "Drag directly over the text to highlight it.";
+    return;
+  }
+
+  finishNotesTextEdit();
+  activeNotesHighlightBaseline = cloneNotesData();
+  activeNotesHighlightChanged = false;
+  previousNotesHighlightOffset = offset;
+  activeNotesHighlightPointerId = event.pointerId;
+  notesAlignedEditor.setPointerCapture(event.pointerId);
+  addAlignedHighlightBetweenOffsets(offset, offset);
+});
+
+notesAlignedEditor.addEventListener("pointermove", (event) => {
+  if (event.pointerId !== activeNotesHighlightPointerId) {
+    return;
+  }
+
+  event.preventDefault();
+  const offset = getAlignedTextOffsetAtPoint(event.clientX, event.clientY);
+  if (offset === null) {
+    previousNotesHighlightOffset = null;
+    return;
+  }
+
+  if (previousNotesHighlightOffset === null) {
+    addAlignedHighlightBetweenOffsets(offset, offset);
+  } else {
+    addAlignedHighlightBetweenOffsets(previousNotesHighlightOffset, offset);
+  }
+  previousNotesHighlightOffset = offset;
+});
+
+function finishTextHighlightStroke(event) {
+  if (event.pointerId !== activeNotesHighlightPointerId) {
+    return;
+  }
+
+  activeNotesHighlightPointerId = null;
+  activeNotesHighlightBaseline = null;
+  previousNotesHighlightOffset = null;
+  const changed = activeNotesHighlightChanged;
+  activeNotesHighlightChanged = false;
+
+  if (changed && saveNotes()) {
+    notesSaveStatus.textContent = "Text highlighted.";
+  }
+}
+
+notesAlignedEditor.addEventListener("pointerup", finishTextHighlightStroke);
+notesAlignedEditor.addEventListener("pointercancel", finishTextHighlightStroke);
+
+notesAddTextButton.addEventListener("click", () => {
+  recordNotesUndoStep();
+  notesData.textBoxes.push("");
+  renderNotesTextBoxes();
+  notesTextLayer.lastElementChild.focus();
+  saveNotes();
+});
+
+notesClearButton.addEventListener("click", () => {
+  isConfirmingNotesClear = !isConfirmingNotesClear;
+  notesClearButton.textContent = isConfirmingNotesClear ? "Cancel" : "Clear all notes";
+  notesConfirmClearButton.hidden = !isConfirmingNotesClear;
+  notesConfirmClearButton.disabled = !isConfirmingNotesClear;
+  notesSaveStatus.textContent = isConfirmingNotesClear
+    ? "Clear all drawings, text boxes, and aligned notes?"
+    : "Clear cancelled.";
+});
+
+notesConfirmClearButton.addEventListener("click", () => {
+  if (!isConfirmingNotesClear) {
+    return;
+  }
+
+  if (isTextHighlightMode) {
+    setTextHighlightMode(false);
+  }
+  recordNotesUndoStep();
+  notesData = { ...emptyNotes, strokes: [], textBoxes: [] };
+  renderAlignedEditor();
+  notesBoard.style.height = `${notesData.boardHeight}px`;
+  renderNotesTextBoxes();
+  isConfirmingNotesClear = false;
+  notesClearButton.textContent = "Clear all notes";
+  notesConfirmClearButton.hidden = true;
+  notesConfirmClearButton.disabled = true;
+
+  if (saveNotes()) {
+    notesSaveStatus.textContent = "All notes cleared.";
+  }
+});
+
+function getNotesPoint(event) {
+  const bounds = notesBoard.getBoundingClientRect();
+  return {
+    x: Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width)),
+    y: Math.max(0, Math.min(1, (event.clientY - bounds.top) / bounds.height))
+  };
+}
+
+function drawNotesSegment(stroke, startPoint, endPoint) {
+  const boardWidth = notesBoard.clientWidth;
+  const boardHeight = notesBoard.clientHeight;
+  notesContext.save();
+  notesContext.globalCompositeOperation = stroke.tool === "eraser" ? "destination-out" : "source-over";
+  notesContext.globalAlpha = stroke.tool === "highlighter" ? 0.3 : 1;
+  notesContext.strokeStyle = stroke.colour;
+  notesContext.fillStyle = stroke.colour;
+  notesContext.lineWidth = stroke.size;
+  notesContext.lineCap = "round";
+  notesContext.lineJoin = "round";
+  notesContext.beginPath();
+
+  if (startPoint.x === endPoint.x && startPoint.y === endPoint.y) {
+    notesContext.arc(
+      startPoint.x * boardWidth,
+      startPoint.y * boardHeight,
+      stroke.size / 2,
+      0,
+      Math.PI * 2
+    );
+    notesContext.fill();
+  } else {
+    notesContext.moveTo(startPoint.x * boardWidth, startPoint.y * boardHeight);
+    notesContext.lineTo(endPoint.x * boardWidth, endPoint.y * boardHeight);
+    notesContext.stroke();
+  }
+
+  notesContext.restore();
+}
+
+notesCanvas.addEventListener("pointerdown", (event) => {
+  if (event.pointerType === "mouse" && event.button !== 0) {
+    return;
+  }
+
+  event.preventDefault();
+  const point = getNotesPoint(event);
+  recordNotesUndoStep();
+  activeNotesPointerId = event.pointerId;
+  activeNotesStroke = {
+    tool: notesBrush.value,
+    colour: notesColour.value,
+    size: Number(notesBrushSize.value),
+    points: [point]
+  };
+  notesData.strokes.push(activeNotesStroke);
+  notesCanvas.setPointerCapture(event.pointerId);
+  drawNotesSegment(activeNotesStroke, point, point);
+});
+
+notesCanvas.addEventListener("pointermove", (event) => {
+  if (activeNotesStroke === null || event.pointerId !== activeNotesPointerId) {
+    return;
+  }
+
+  event.preventDefault();
+  const point = getNotesPoint(event);
+  const previousPoint = activeNotesStroke.points[activeNotesStroke.points.length - 1];
+  activeNotesStroke.points.push(point);
+  drawNotesSegment(activeNotesStroke, previousPoint, point);
+});
+
+function finishNotesStroke(event) {
+  if (activeNotesStroke === null || event.pointerId !== activeNotesPointerId) {
+    return;
+  }
+
+  activeNotesStroke = null;
+  activeNotesPointerId = null;
+  saveNotes();
+}
+
+notesCanvas.addEventListener("pointerup", finishNotesStroke);
+notesCanvas.addEventListener("pointercancel", finishNotesStroke);
+renderAlignedEditor();
+window.addEventListener("resize", resizeNotesCanvas);
+
 const todoList = document.querySelector("#todo-list");
 const addTodoButton = document.querySelector("#add-todo-button");
 const removeTasksButton = document.querySelector("#remove-tasks-button");
@@ -173,6 +957,7 @@ const calendarMonthYear = document.querySelector("#calendar-month-year");
 const calendarGrid = document.querySelector("#calendar-grid");
 const calendarDayPanel = document.querySelector("#calendar-day-panel");
 const calendarSelectedDate = document.querySelector("#calendar-selected-date");
+const calendarPanelCloseButton = document.querySelector("#calendar-panel-close");
 const calendarTaskForm = document.querySelector("#calendar-task-form");
 const calendarTaskTime = document.querySelector("#calendar-task-time");
 const calendarTaskInput = document.querySelector("#calendar-task-input");
@@ -296,13 +1081,16 @@ function renderCalendar() {
 }
 
 const reminderClock = document.querySelector("#reminder-clock");
+      const remindersSection = document.querySelector("#reminders-section");
       const reminderTimeInput = document.querySelector("#reminder-time");
+      const reminderTaskInput = document.querySelector("#reminder-task");
       const reminderToggle = document.querySelector("#reminder-toggle");
       const reminderStatus = document.querySelector("#reminder-status");
       const reminderPopup = document.querySelector("#reminder-popup");
+      const reminderPopupTask = document.querySelector("#reminder-popup-task");
       const reminderDismiss = document.querySelector("#reminder-dismiss");
       const reminderStorageKey = "schedule-reminder-settings";
-      const emptyReminderSettings = { time: "", enabled: false, scheduledAt: null };
+      const emptyReminderSettings = { time: "", taskName: "", enabled: false, scheduledAt: null };
 
       function loadReminderSettings() {
         try {
@@ -321,6 +1109,8 @@ const reminderClock = document.querySelector("#reminder-clock");
           const hasValidTime =
             typeof settings.time === "string" &&
             (settings.time === "" || /^([01]\d|2[0-3]):[0-5]\d$/.test(settings.time));
+          const hasValidTaskName =
+            settings.taskName === undefined || typeof settings.taskName === "string";
           const hasValidSchedule =
             settings.scheduledAt === null ||
             (typeof settings.scheduledAt === "string" &&
@@ -329,6 +1119,7 @@ const reminderClock = document.querySelector("#reminder-clock");
           if (
             typeof settings.enabled !== "boolean" ||
             !hasValidTime ||
+            !hasValidTaskName ||
             !hasValidSchedule
           ) {
             throw new Error("Saved reminder settings have an invalid format.");
@@ -336,6 +1127,7 @@ const reminderClock = document.querySelector("#reminder-clock");
 
           return {
             time: settings.time,
+            taskName: settings.taskName || "",
             enabled: settings.enabled,
             scheduledAt: settings.scheduledAt
           };
@@ -382,7 +1174,7 @@ const reminderClock = document.querySelector("#reminder-clock");
       function updateReminderButton() {
         reminderToggle.textContent = reminderSettings.enabled
           ? "Disable reminder"
-          : "Enable reminder";
+          : "Set reminder";
       }
 
       function disableReminder(statusMessage) {
@@ -403,11 +1195,13 @@ const reminderClock = document.querySelector("#reminder-clock");
         }
 
         reminderPopup.hidden = false;
+        reminderPopupTask.textContent = reminderSettings.taskName;
         reminderDismiss.focus();
         disableReminder("Your reminder popped up and was turned off.");
       }
 
       reminderTimeInput.value = reminderSettings.time;
+      reminderTaskInput.value = reminderSettings.taskName;
       updateReminderButton();
       updateReminderClock();
       setInterval(updateReminderClock, 1000);
@@ -416,8 +1210,10 @@ const reminderClock = document.querySelector("#reminder-clock");
       if (reminderSettings.enabled) {
         const scheduledTime = new Date(reminderSettings.scheduledAt).getTime();
 
-        if (scheduledTime <= Date.now()) {
-          disableReminder("The reminder time passed while the app was closed. Enable it again to set a new time.");
+        if (reminderSettings.taskName.trim() === "") {
+          disableReminder("Add a task name before setting a reminder.");
+        } else if (scheduledTime <= Date.now()) {
+          disableReminder("The reminder time passed while the app was closed. Set it again to choose a new time.");
         }
       }
 
@@ -426,17 +1222,71 @@ const reminderClock = document.querySelector("#reminder-clock");
         document.querySelector("#reminders-button").focus();
       });
 
-      reminderTimeInput.addEventListener("change", () => {
+      function updateReminderTime(statusMessage) {
         reminderSettings.time = reminderTimeInput.value;
 
         if (reminderSettings.enabled) {
           if (reminderSettings.time === "") {
-            disableReminder("Choose a time before enabling the reminder.");
+            disableReminder("Choose a time before setting the reminder.");
             return;
           }
 
           reminderSettings.scheduledAt = getNextReminderDate(reminderSettings.time).toISOString();
           reminderStatus.textContent = "Reminder time updated.";
+        }
+
+        if (saveReminderSettings() && statusMessage) {
+          reminderStatus.textContent = statusMessage;
+        }
+      }
+
+      reminderTimeInput.addEventListener("change", () => {
+        updateReminderTime();
+      });
+
+      document.addEventListener("keydown", (event) => {
+        if (
+          remindersSection.hidden ||
+          (event.key !== "1" && event.key !== "2") ||
+          event.altKey ||
+          event.ctrlKey ||
+          event.metaKey ||
+          event.repeat
+        ) {
+          return;
+        }
+
+        const activeElement = document.activeElement;
+        if (
+          activeElement instanceof HTMLElement &&
+          activeElement !== reminderTimeInput &&
+          activeElement.matches("input, textarea, select, [contenteditable='true']")
+        ) {
+          return;
+        }
+
+        event.preventDefault();
+
+        if (reminderTimeInput.value === "") {
+          reminderStatus.textContent = "Choose a time first, then press 1 for AM or 2 for PM.";
+          reminderTimeInput.focus();
+          return;
+        }
+
+        const [currentHour, minutes] = reminderTimeInput.value.split(":").map(Number);
+        const selectedHour = event.key === "1"
+          ? currentHour % 12
+          : (currentHour % 12) + 12;
+        reminderTimeInput.value = `${String(selectedHour).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
+        updateReminderTime(`Reminder time set to ${event.key === "1" ? "AM" : "PM"}.`);
+      });
+
+      reminderTaskInput.addEventListener("input", () => {
+        reminderSettings.taskName = reminderTaskInput.value;
+
+        if (reminderSettings.enabled && reminderSettings.taskName.trim() === "") {
+          disableReminder("Add a task name before setting a reminder.");
+          return;
         }
 
         saveReminderSettings();
@@ -454,7 +1304,14 @@ const reminderClock = document.querySelector("#reminder-clock");
           return;
         }
 
+        if (reminderTaskInput.value.trim() === "") {
+          reminderStatus.textContent = "Enter a task name first.";
+          reminderTaskInput.focus();
+          return;
+        }
+
         reminderSettings.time = reminderTimeInput.value;
+        reminderSettings.taskName = reminderTaskInput.value.trim();
         reminderSettings.scheduledAt = getNextReminderDate(reminderSettings.time).toISOString();
         reminderSettings.enabled = true;
         updateReminderButton();
@@ -526,6 +1383,12 @@ function renderCalendarTasks() {
     calendarTaskList.append(listItem);
   });
 }
+
+calendarPanelCloseButton.addEventListener("click", () => {
+  calendarDayPanel.hidden = true;
+  calendarLayout.classList.remove("has-selected-day");
+  calendarGrid.querySelector('.calendar-day[aria-pressed="true"]')?.focus();
+});
 
 document.querySelector("#calendar-previous").addEventListener("click", () => {
   calendarViewDate = new Date(
@@ -632,6 +1495,10 @@ function loadTimetableRows() {
 }
 
 let timetableRows = loadTimetableRows();
+const taskCompletionEmojis = [
+  "🍎", "🍓", "🍕", "🍩", "🍪", "🍉", "😊", "😄", "🥳", "🤗"
+];
+let wereAllTasksCompleted = false;
 
 function renderTaskSummary() {
   const summaryTasks = [];
@@ -673,7 +1540,17 @@ function renderTaskSummary() {
 
   const taskSummaryList = document.querySelector("#task-summary-list");
   const taskSummaryEmpty = document.querySelector("#task-summary-empty");
+  const taskSummaryEmoji = document.querySelector("#task-summary-emoji");
+  const areAllTasksCompleted = summaryTasks.length === 0;
   taskSummaryList.replaceChildren();
+
+  if (areAllTasksCompleted && !wereAllTasksCompleted) {
+    const availableEmojis = taskCompletionEmojis.filter(
+      (emoji) => emoji !== taskSummaryEmoji.textContent
+    );
+    taskSummaryEmoji.textContent =
+      availableEmojis[Math.floor(Math.random() * availableEmojis.length)];
+  }
 
   summaryTasks.forEach((task) => {
     const listItem = document.createElement("li");
@@ -681,7 +1558,8 @@ function renderTaskSummary() {
     taskSummaryList.append(listItem);
   });
 
-  taskSummaryEmpty.hidden = summaryTasks.length > 0;
+  taskSummaryEmpty.hidden = !areAllTasksCompleted;
+  wereAllTasksCompleted = areAllTasksCompleted;
 }
 
 function saveTimetableRows() {

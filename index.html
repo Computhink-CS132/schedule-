@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>My App</title>
+  <title>Schedule</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
 </head>
@@ -13,11 +13,22 @@
       <aside class="task-summary" aria-labelledby="task-summary-title">
         <h2 id="task-summary-title">Tasks to complete</h2>
         <ul class="task-summary-list" id="task-summary-list"></ul>
-        <p id="task-summary-empty">All tasks completed</p>
+        <p id="task-summary-empty">
+          All tasks completed
+          <span id="task-summary-emoji" aria-hidden="true"></span>
+          <span class="task-summary-confetti" aria-hidden="true">
+            <span class="task-summary-confetti-piece"></span>
+            <span class="task-summary-confetti-piece"></span>
+            <span class="task-summary-confetti-piece"></span>
+            <span class="task-summary-confetti-piece"></span>
+            <span class="task-summary-confetti-piece"></span>
+            <span class="task-summary-confetti-piece"></span>
+          </span>
+        </p>
       </aside>
       <div class="app-content">
-        <h1>My App</h1>
-        <p class="tagline">Built at the Computhink AI Coding Camp.</p>
+        <h1>Schedule</h1>
+        <p class="tagline">Organise your tasks and assignments.</p>
 
         <nav class="main-menu" aria-label="Main menu">
       <div class="menu-group">
@@ -55,7 +66,10 @@
               <div class="calendar-grid" id="calendar-grid" aria-label="Calendar days"></div>
             </div>
             <aside class="calendar-day-panel" id="calendar-day-panel" aria-label="Selected day tasks" hidden>
-              <h2 id="calendar-selected-date"></h2>
+              <div class="calendar-day-panel-header">
+                <h2 id="calendar-selected-date"></h2>
+                <button type="button" class="calendar-panel-close-button" id="calendar-panel-close" aria-label="Close selected day">×</button>
+              </div>
               <form class="calendar-task-form" id="calendar-task-form">
                 <label class="calendar-field">
                   Time
@@ -78,15 +92,24 @@
         </button>
         <section class="menu-section" id="reminders-section" aria-label="Reminders section" hidden>
           <div class="reminder-panel">
-            <p class="digital-clock" id="reminder-clock" role="timer" aria-label="Current time" aria-live="off"></p>
-            <label class="reminder-field">
-              Reminder time
-              <input type="time" id="reminder-time">
-            </label>
-            <button type="button" class="reminder-toggle" id="reminder-toggle">
-              Enable reminder
-            </button>
-            <p class="reminder-status" id="reminder-status" role="status" aria-live="polite"></p>
+            <aside class="reminder-instructions" aria-label="Reminder keyboard instructions">
+              <p>Choose a time, then press <kbd>1</kbd> to set AM and <kbd>2</kbd> to set PM.</p>
+            </aside>
+            <div class="reminder-controls">
+              <p class="digital-clock" id="reminder-clock" role="timer" aria-label="Current time" aria-live="off"></p>
+              <label class="reminder-field">
+                Reminder time
+                <input type="time" id="reminder-time" required>
+              </label>
+              <label class="reminder-field">
+                Task name
+                <input type="text" id="reminder-task" maxlength="200" required>
+              </label>
+              <button type="button" class="reminder-toggle" id="reminder-toggle">
+                Set reminder
+              </button>
+              <p class="reminder-status" id="reminder-status" role="status" aria-live="polite"></p>
+            </div>
           </div>
         </section>
       </div>
@@ -128,6 +151,74 @@
           </div>
         </section>
       </div>
+      <div class="menu-group">
+        <button type="button" class="menu-button" id="notes-button" aria-expanded="false" aria-controls="notes-section">
+          Notes <span class="up-arrow" aria-hidden="true">↑</span>
+        </button>
+        <section class="menu-section" id="notes-section" aria-label="Notes section" hidden>
+          <div class="notes-mode-switch" role="group" aria-label="Notes mode">
+            <button type="button" class="notes-mode-button is-active" id="notes-draw-mode-button" aria-pressed="true">
+              Draw and annotate
+            </button>
+            <button type="button" class="notes-mode-button" id="notes-aligned-mode-button" aria-pressed="false">
+              Auto-align text
+            </button>
+          </div>
+          <div class="notes-history-actions" role="group" aria-label="Undo or redo notes changes">
+            <button type="button" class="notes-mode-button" id="notes-undo-button" disabled>Undo</button>
+            <button type="button" class="notes-mode-button" id="notes-redo-button" disabled>Redo</button>
+          </div>
+          <div id="notes-drawing-mode">
+            <div class="notes-toolbar" role="group" aria-label="Drawing tools">
+              <label class="notes-tool-field">
+                Brush
+                <select id="notes-brush">
+                  <option value="pen">Pen</option>
+                  <option value="highlighter">Highlighter</option>
+                  <option value="eraser">Eraser</option>
+                </select>
+              </label>
+              <label class="notes-tool-field">
+                Colour
+                <input type="color" id="notes-colour" value="#12355b">
+              </label>
+              <label class="notes-tool-field">
+                Size
+                <input type="range" id="notes-brush-size" min="2" max="32" value="5">
+              </label>
+              <button type="button" class="notes-mode-button" id="notes-add-text-button">Add text box</button>
+            </div>
+            <div class="notes-drawing-board" id="notes-drawing-board">
+              <canvas id="notes-canvas" aria-label="Drawing area"></canvas>
+              <div class="notes-text-layer" id="notes-text-layer"></div>
+            </div>
+          </div>
+          <div id="notes-aligned-mode" hidden>
+            <div class="notes-aligned-field">
+              <span id="notes-aligned-label">Type your notes and they will line up for you.</span>
+              <button type="button" class="notes-mode-button" id="notes-highlight-button" aria-pressed="false">
+                Start highlighting
+              </button>
+              <div
+                class="notes-aligned-editor"
+                id="notes-aligned-editor"
+                contenteditable="true"
+                role="textbox"
+                aria-labelledby="notes-aligned-label"
+                aria-multiline="true"
+                data-placeholder="Start typing..."
+              ></div>
+            </div>
+          </div>
+          <div class="notes-clear-actions">
+            <button type="button" class="notes-mode-button" id="notes-clear-button">Clear all notes</button>
+            <button type="button" class="notes-mode-button notes-confirm-clear-button" id="notes-confirm-clear-button" hidden disabled>
+              Confirm clear all
+            </button>
+          </div>
+          <p class="notes-save-status" id="notes-save-status" role="status" aria-live="polite"></p>
+        </section>
+      </div>
         </nav>
       </div>
     </div>
@@ -136,7 +227,8 @@
   <div class="reminder-popup" id="reminder-popup" role="alertdialog" aria-modal="true" aria-labelledby="reminder-popup-title" hidden>
     <div class="reminder-popup-card">
       <h2 id="reminder-popup-title">Reminder</h2>
-      <p>It is time for your reminder.</p>
+      <p>It is time to work on:</p>
+      <p id="reminder-popup-task"></p>
       <button type="button" class="reminder-toggle" id="reminder-dismiss">Dismiss</button>
     </div>
   </div>

@@ -1259,7 +1259,6 @@ const reminderClock = document.querySelector("#reminder-clock");
         const activeElement = document.activeElement;
         if (
           activeElement instanceof HTMLElement &&
-          activeElement !== reminderTimeInput &&
           activeElement.matches("input, textarea, select, [contenteditable='true']")
         ) {
           return;

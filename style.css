@@ -67,7 +67,7 @@ main {
   text-align: center;
 }
 
-#task-summary-empty:not([hidden]) {
+#task-summary-empty.is-completed:not([hidden]) {
   animation: completed-message-elastic 600ms ease-out both;
 }
 
@@ -77,6 +77,10 @@ main {
   font-size: 2rem;
   line-height: 1;
   text-align: center;
+}
+
+#task-summary-emoji[hidden] {
+  display: none;
 }
 
 .task-summary-confetti {
@@ -138,7 +142,7 @@ main {
   background: #8db9e8;
 }
 
-#task-summary-empty:not([hidden]) .task-summary-confetti-piece {
+#task-summary-empty.is-completed:not([hidden]) .task-summary-confetti-piece {
   animation: task-summary-confetti-burst 750ms ease-out both;
 }
 
@@ -447,11 +451,12 @@ h1 {
 }
 
 .todo-action-button:hover,
-.add-todo-button:hover {
+.add-todo-button:hover:not(:disabled) {
   background: #e88fb0;
 }
 
-.todo-action-button:disabled {
+.todo-action-button:disabled,
+.add-todo-button:disabled {
   cursor: not-allowed;
   opacity: 0.55;
 }
@@ -1132,8 +1137,8 @@ h1 {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  #task-summary-empty:not([hidden]),
-  #task-summary-empty:not([hidden]) .task-summary-confetti-piece {
+  #task-summary-empty.is-completed:not([hidden]),
+  #task-summary-empty.is-completed:not([hidden]) .task-summary-confetti-piece {
     animation: none;
   }
 

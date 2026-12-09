@@ -805,6 +805,14 @@ const removeTasksButton = document.querySelector("#remove-tasks-button");
 const confirmRemoveButton = document.querySelector("#confirm-remove-button");
 const todoSaveStatus = document.querySelector("#todo-save-status");
 const todoStorageKey = "schedule-todo-items";
+const MAX_TODO_TASKS = 50;
+const MAX_TODO_WORDS = 100;
+const MAX_TODO_CHARACTERS = 500;
+
+function getTodoWordCount(text) {
+  const trimmedText = text.trim();
+  return trimmedText === "" ? 0 : trimmedText.split(/\s+/).length;
+}
 
 function loadTodoItems() {
   try {
@@ -859,7 +867,9 @@ const selectedTodoIndexes = new Set();
 function saveTodoItems() {
   try {
     localStorage.setItem(todoStorageKey, JSON.stringify(todoItems));
-    todoSaveStatus.textContent = "";
+    todoSaveStatus.textContent = todoItems.length >= MAX_TODO_TASKS
+      ? `To-do list limit reached (${MAX_TODO_TASKS} tasks). Remove a task before adding another.`
+      : "";
   } catch (error) {
     console.error("Could not save the to-do list.", error);
     todoSaveStatus.textContent = "Could not save your list on this device.";
@@ -870,6 +880,21 @@ function saveTodoItems() {
 
 function renderTodoItems() {
   todoList.replaceChildren();
+  addTodoButton.disabled = todoItems.length >= MAX_TODO_TASKS;
+  if (addTodoButton.disabled && todoSaveStatus.textContent === "") {
+    todoSaveStatus.textContent =
+      `To-do list limit reached (${MAX_TODO_TASKS} tasks). Remove a task before adding another.`;
+  }
+  if (
+    todoSaveStatus.textContent === "" &&
+    todoItems.some((item) =>
+      item.text.length > MAX_TODO_CHARACTERS ||
+      getTodoWordCount(item.text) > MAX_TODO_WORDS
+    )
+  ) {
+    todoSaveStatus.textContent =
+      "A saved task is over the new limit. Shorten it before adding more text.";
+  }
 
   todoItems.forEach((item, index) => {
     const listItem = document.createElement("li");
@@ -906,12 +931,46 @@ function renderTodoItems() {
 
     input.className = "todo-input";
     input.type = "text";
-    input.maxLength = 200;
+    input.maxLength = MAX_TODO_CHARACTERS;
     input.value = item.text;
     input.setAttribute("aria-label", `Task ${index + 1}`);
+    let previousText = item.text;
     input.addEventListener("input", () => {
-      todoItems[index].text = input.value;
+      const currentText = input.value;
+      const previousWordCount = getTodoWordCount(previousText);
+      const currentWordCount = getTodoWordCount(currentText);
+      const exceedsLimit =
+        currentText.length > MAX_TODO_CHARACTERS ||
+        currentWordCount > MAX_TODO_WORDS;
+      const isReducingOverLimitText =
+        (previousText.length > MAX_TODO_CHARACTERS ||
+          previousWordCount > MAX_TODO_WORDS) &&
+        currentText.length <= previousText.length &&
+        currentWordCount <= previousWordCount &&
+        (currentText.length < previousText.length ||
+          currentWordCount < previousWordCount);
+
+      if (exceedsLimit && !isReducingOverLimitText) {
+        input.value = previousText;
+        todoSaveStatus.textContent = currentText.length > MAX_TODO_CHARACTERS
+          ? `Each task can have up to ${MAX_TODO_CHARACTERS} characters.`
+          : `Each task can have up to ${MAX_TODO_WORDS} words.`;
+        return;
+      }
+
+      todoItems[index].text = currentText;
+      previousText = currentText;
       saveTodoItems();
+      if (currentText.length > MAX_TODO_CHARACTERS) {
+        todoSaveStatus.textContent =
+          "Shorten this saved task to the 500-character limit before adding text.";
+      } else if (currentWordCount > MAX_TODO_WORDS) {
+        todoSaveStatus.textContent =
+          "Shorten this saved task to the 100-word limit before adding text.";
+      } else if (currentText.length === MAX_TODO_CHARACTERS) {
+        todoSaveStatus.textContent =
+          `Each task can have up to ${MAX_TODO_CHARACTERS} characters.`;
+      }
     });
 
     row.append(selectCheckbox, input, checkbox);
@@ -946,6 +1005,13 @@ confirmRemoveButton.addEventListener("click", () => {
 });
 
 addTodoButton.addEventListener("click", () => {
+  if (todoItems.length >= MAX_TODO_TASKS) {
+    addTodoButton.disabled = true;
+    todoSaveStatus.textContent =
+      `To-do list limit reached (${MAX_TODO_TASKS} tasks). Remove a task before adding another.`;
+    return;
+  }
+
   todoItems.push({ text: "", completed: false });
   renderTodoItems();
   saveTodoItems();
@@ -1539,9 +1605,22 @@ function renderTaskSummary() {
 
   const taskSummaryList = document.querySelector("#task-summary-list");
   const taskSummaryEmpty = document.querySelector("#task-summary-empty");
+  const taskSummaryMessage = document.querySelector("#task-summary-message");
   const taskSummaryEmoji = document.querySelector("#task-summary-emoji");
-  const areAllTasksCompleted = summaryTasks.length === 0;
+  const hasAnyTasks =
+    todoItems.some((item) => item.text.trim() !== "") ||
+    Object.values(calendarEntries).some((tasks) => tasks.length > 0) ||
+    timetableRows.some((row) =>
+      row.cells.some((cell) => cell.text.trim() !== "")
+    );
+  const areAllTasksCompleted = summaryTasks.length === 0 && hasAnyTasks;
   taskSummaryList.replaceChildren();
+
+  taskSummaryMessage.textContent = hasAnyTasks
+    ? "All tasks completed"
+    : "No tasks to complete";
+  taskSummaryEmpty.classList.toggle("is-completed", areAllTasksCompleted);
+  taskSummaryEmoji.hidden = !areAllTasksCompleted;
 
   if (areAllTasksCompleted && !wereAllTasksCompleted) {
     const availableEmojis = taskCompletionEmojis.filter(
@@ -1557,7 +1636,7 @@ function renderTaskSummary() {
     taskSummaryList.append(listItem);
   });
 
-  taskSummaryEmpty.hidden = !areAllTasksCompleted;
+  taskSummaryEmpty.hidden = summaryTasks.length > 0;
   wereAllTasksCompleted = areAllTasksCompleted;
 }
 
